@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>史塔克 1.0 完全雲端版 — 策略選股與觀察紀錄</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <!-- Top App Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-logo">S</span>
+        <div class="brand-text">
+          <h1>史塔克 1.0 雲端版</h1>
+          <span class="brand-sub">GitHub Pages + Google GAS • 跨裝置隨時使用</span>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" aria-label="主導覽">
+        <button class="nav-tab active" data-view="screener">策略選股</button>
+        <button class="nav-tab" data-view="watchlist">
+          觀察清單 <span class="badge" id="nav-watchlist-count">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div class="stock-adder">
+        <div class="search-box">
+          <input
+            type="text"
+            id="stock-search-input"
+            placeholder="新增/查詢股號 (如 2330, 3008, NVDA)"
+            autocomplete="off"
+          />
+          <div class="search-dropdown hidden" id="search-dropdown"></div>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="btn-add-stock" title="加入股票池並抓取最新資料">
+          + 加入
+        </button>
+      </div>
+
+      <button class="btn btn-secondary btn-sm" id="btn-open-cloud" title="設定 Google Apps Script 連線網址">
+        ☁ 連線
+      </button>
+
+      <button class="btn btn-primary btn-sm" id="btn-sync-prices" title="從證交所 / 櫃買中心 / Yahoo 抓取每日最新股價">
+        <span class="sync-icon">↻</span>
+        <span class="sync-text">更新股價</span>
+      </button>
+
+      <button class="btn btn-icon settings-trigger" id="btn-open-settings" title="參數設定 (調整天數、倍數、門檻)" aria-label="參數設定">
+        <span aria-hidden="true">⚙</span>
+        <span class="settings-label">設定</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="main-container">
+    <!-- Cloud Setup Banner (shown when GAS URL not configured) -->
+    <div class="empty-banner hidden" id="cloud-setup-banner">
+      <div class="empty-icon">☁️</div>
+      <h3>尚未設定 Google Apps Script 連線網址</h3>
+      <p>請先依照「部署教學.md」建立 Google 試算表與 GAS 網頁應用程式，然後貼上您的 GAS URL 即可開始使用。</p>
+      <button class="btn btn-primary" id="btn-banner-cloud">貼上 GAS 連線網址</button>
+    </div>
+
+    <!-- View 1: Screener -->
+    <section class="view-section active" id="view-screener">
+      <div class="screener-layout">
+        <!-- Strategy Builder Sidebar / Panel -->
+        <aside class="strategy-panel" id="strategy-panel">
+          <div class="panel-header">
+            <div>
+              <h2>選股策略條件</h2>
+              <p class="muted" id="active-cond-summary">尚未選擇條件（顯示全部股票）</p>
+            </div>
+            <button class="btn btn-ghost btn-xs mobile-only" id="btn-toggle-strategy">收合</button>
+          </div>
+
+          <div class="logic-card">
+            <label class="section-label">條件組合方式</label>
+            <div class="logic-pills" role="radiogroup" aria-label="條件組合方式">
+              <button class="logic-pill active" data-logic="ALL">均符合 (AND)</button>
+              <button class="logic-pill" data-logic="ANY">任一符合 (OR)</button>
+              <button class="logic-pill" data-logic="AT_LEAST">符合 ≥ N 項</button>
+              <button class="logic-pill" data-logic="EXACT">剛好 N 項</button>
+            </div>
+            <div class="n-selector hidden" id="n-selector">
+              <span>特定條件數 N =</span>
+              <div class="stepper">
+                <button type="button" id="btn-n-dec" aria-label="減少 N">−</button>
+                <input type="number" id="input-min-match" value="2" min="1" max="20" />
+                <button type="button" id="btn-n-inc" aria-label="增加 N">+</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="presets-bar">
+            <div class="presets-header">
+              <span class="section-label">快速策略 / 已存組合</span>
+              <button class="btn btn-ghost btn-xs" id="btn-save-strategy">+ 儲存目前策略</button>
+            </div>
+            <div class="preset-chips" id="preset-chips"></div>
+          </div>
+
+          <div class="conditions-list">
+            <div class="cond-group" data-group="ma">
+              <div class="cond-group-header">
+                <span class="cond-title">① 均線 (MA)</span>
+                <span class="cond-hint" id="hint-ma">日5 / 周10 / 月20 / 季60</span>
+              </div>
+              <div class="ma-period-row">
+                <label>採用均線：</label>
+                <select id="ma-type-select">
+                  <option value="daily">日均</option>
+                  <option value="weekly">周均</option>
+                  <option value="monthly" selected>月均</option>
+                  <option value="quarterly">季均</option>
+                  <option value="custom">自訂天數</option>
+                </select>
+                <input type="number" id="ma-custom-days" class="hidden inline-num" value="120" min="1" max="500" placeholder="天數" />
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="ma" data-rule="above" /><span>均線之上</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="ma" data-rule="below" /><span>均線之下</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="ma" data-rule="tangle" /><span>均線糾結</span></label>
+              </div>
+            </div>
+
+            <div class="cond-group" data-group="bb">
+              <div class="cond-group-header">
+                <span class="cond-title">② 布林通道 (BB)</span>
+                <span class="cond-hint" id="hint-bb">20日 / 2.0倍標準差</span>
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="bb" data-rule="touch_upper" /><span>接觸上緣</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="bb" data-rule="break_upper" /><span>突破上緣</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="bb" data-rule="touch_lower" /><span>接觸下緣</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="bb" data-rule="break_lower" /><span>突破下緣</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="bb" data-rule="near_mid" /><span>中線附近</span></label>
+              </div>
+            </div>
+
+            <div class="cond-group" data-group="rsi">
+              <div class="cond-group-header">
+                <span class="cond-title">③ RSI 指標</span>
+                <span class="cond-hint" id="hint-rsi">14日</span>
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="rsi" data-rule="below_low" /><span id="lbl-rsi-low">RSI &lt; 35</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="rsi" data-rule="above_high" /><span id="lbl-rsi-high">RSI &gt; 65</span></label>
+              </div>
+            </div>
+
+            <div class="cond-group" data-group="kd">
+              <div class="cond-group-header">
+                <span class="cond-title">④ KD 指標</span>
+                <span class="cond-hint" id="hint-kd">(9, 3, 3)</span>
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="kd" data-rule="k_above_70" /><span id="lbl-kd-high">K &gt; 70</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="kd" data-rule="k_below_30" /><span id="lbl-kd-low">K &lt; 30</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="kd" data-rule="k_above_80_days" /><span id="lbl-kd-pass-high">K &gt; 80 連3天</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="kd" data-rule="k_below_20_days" /><span id="lbl-kd-pass-low">K &lt; 20 連3天</span></label>
+              </div>
+            </div>
+
+            <div class="cond-group" data-group="volume">
+              <div class="cond-group-header">
+                <span class="cond-title">⑤ 成交量</span>
+                <span class="cond-hint" id="hint-vol">5日均量 / 1.5倍</span>
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="volume" data-rule="above_ma" /><span id="lbl-vol-above-ma">大於5日均量</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="volume" data-rule="below_ma" /><span id="lbl-vol-below-ma">小於5日均量</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="volume" data-rule="surge" /><span id="lbl-vol-surge">量增 ≥ 前日1.5倍</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="volume" data-rule="shrink" /><span id="lbl-vol-shrink">量縮 ≤ 前日1/1.5倍</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="volume" data-rule="flat" /><span id="lbl-vol-flat">變動在 ±1.5倍內</span></label>
+              </div>
+            </div>
+
+            <div class="cond-group" data-group="change">
+              <div class="cond-group-header">
+                <span class="cond-title">⑥ 漲跌幅</span>
+                <span class="cond-hint" id="hint-chg">門檻 ±5%</span>
+              </div>
+              <div class="chip-grid">
+                <label class="cond-chip"><input type="checkbox" data-group="change" data-rule="above_pct" /><span id="lbl-chg-above">漲幅大於 +5%</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="change" data-rule="below_pct" /><span id="lbl-chg-below">漲跌幅小於 5%</span></label>
+                <label class="cond-chip"><input type="checkbox" data-group="change" data-rule="drop_pct" /><span id="lbl-chg-drop">跌幅小於 -5%</span></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="strategy-actions">
+            <button class="btn btn-primary btn-block" id="btn-run-screen">開始策略篩選</button>
+            <button class="btn btn-ghost" id="btn-clear-conditions">重設條件</button>
+          </div>
+        </aside>
+
+        <!-- Screening Results Panel -->
+        <div class="results-panel" id="results-panel">
+          <div class="results-toolbar">
+            <div class="stats-row">
+              <div class="stat-pill"><span class="stat-lbl">股票池</span><strong id="stat-total-pool">0</strong></div>
+              <div class="stat-pill highlight"><span class="stat-lbl">符合條件</span><strong id="stat-matched">0</strong></div>
+              <div class="stat-pill"><span class="stat-lbl">最新資料日</span><strong id="stat-latest-date">—</strong></div>
+            </div>
+
+            <div class="sort-controls">
+              <label for="sort-select">排序：</label>
+              <select id="sort-select">
+                <option value="match_desc">符合條件數 (多→少)</option>
+                <option value="chg_desc">漲跌幅 (高→低)</option>
+                <option value="chg_asc">漲跌幅 (低→高)</option>
+                <option value="vol_desc">成交量 (大→小)</option>
+                <option value="rsi_asc">RSI (低→高)</option>
+                <option value="k_asc">K 值 (低→高)</option>
+                <option value="code_asc">股票代碼</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="empty-banner hidden" id="no-data-banner">
+            <div class="empty-icon">📊</div>
+            <h3>Google 試算表尚無股價資料</h3>
+            <p>點擊下方按鈕立即透過 GAS 免費同步台灣證交所、櫃買中心與 Yahoo Finance 最新股價。</p>
+            <button class="btn btn-primary" id="btn-banner-sync">立即同步免費最新股價</button>
+          </div>
+
+          <div class="table-wrap desktop-table-wrap" id="results-table-wrap">
+            <table class="stock-table">
+              <thead>
+                <tr>
+                  <th>股票代碼 / 名稱</th>
+                  <th class="num">收盤價</th>
+                  <th class="num">漲跌幅</th>
+                  <th class="num">成交量 (張)</th>
+                  <th class="num">RSI</th>
+                  <th class="num">K / D</th>
+                  <th>命中條件</th>
+                  <th class="center">觀察清單</th>
+                </tr>
+              </thead>
+              <tbody id="results-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="mobile-cards" id="results-cards"></div>
+
+          <div class="empty-results hidden" id="empty-results">
+            <p>沒有符合目前條件組合的股票，試著調整為「任一符合」或放寬右上角設定參數。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 2: Watchlist & Records -->
+    <section class="view-section" id="view-watchlist">
+      <div class="watchlist-header-bar">
+        <div>
+          <h2>我的觀察清單與交易筆記</h2>
+          <p class="muted">所有資料同步儲存於您的 Google 試算表；點擊股票代碼或名稱可查看 K 線圖</p>
+        </div>
+        <div class="watchlist-filters">
+          <div class="tag-filter-pills" id="watchlist-tag-filters">
+            <button class="tag-pill active" data-tag="ALL">全部</button>
+            <button class="tag-pill" data-tag="觀察中">觀察中</button>
+            <button class="tag-pill" data-tag="準備買進">準備買進</button>
+            <button class="tag-pill" data-tag="已持有">已持有</button>
+            <button class="tag-pill" data-tag="已停利停損">已停利停損</button>
+          </div>
+          <input type="text" id="watchlist-search" placeholder="搜尋觀察清單..." />
+        </div>
+      </div>
+
+      <div class="watchlist-grid" id="watchlist-grid"></div>
+      <div class="empty-results hidden" id="watchlist-empty">
+        <p>目前觀察清單尚無股票，請在「策略選股」頁面點擊「☆ 加入觀察」將股票加入並記錄筆記。</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="mobile-bottom-nav" aria-label="行動版導覽">
+    <button class="mnav-btn active" data-mview="strategy"><span>⚙</span><small>條件</small></button>
+    <button class="mnav-btn" data-mview="results"><span>📊</span><small>選股結果</small></button>
+    <button class="mnav-btn" data-mview="watchlist"><span>★</span><small>觀察 (<em id="mnav-wl-count">0</em>)</small></button>
+    <button class="mnav-btn" data-mview="settings"><span>🎛</span><small>參數設定</small></button>
+  </nav>
+
+  <!-- Cloud GAS URL Modal -->
+  <div class="modal-backdrop hidden" id="cloud-modal" role="dialog" aria-modal="true" aria-labelledby="cloud-title">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-header">
+        <h3 id="cloud-title">☁ Google Apps Script 連線設定</h3>
+        <button class="btn btn-icon" id="btn-close-cloud" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-stack">
+          <label>GAS 網頁應用程式網址 (Web App URL)
+            <input type="url" id="input-gas-url" placeholder="https://script.google.com/macros/s/.../exec" />
+          </label>
+          <p class="muted">提示：若將網址寫入 GitHub 內的 <code>docs/config.js</code>，所有裝置打開即自動連線，無需每台重複貼上。</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div class="footer-right">
+          <button class="btn btn-secondary" id="btn-cancel-cloud">取消</button>
+          <button class="btn btn-primary" id="btn-save-cloud">測試並儲存連線</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-sheet modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="settings-title">策略參數設定</h3>
+          <p class="muted">自訂所有指標的天數、倍數與門檻，儲存至 Google 試算表並立即生效</p>
+        </div>
+        <button class="btn btn-icon" id="btn-close-settings" aria-label="關閉設定">✕</button>
+      </div>
+      <div class="modal-body settings-grid">
+        <div class="settings-section">
+          <h4>① 均線 (MA) 參數</h4>
+          <div class="form-grid">
+            <label>日均天數 <input type="number" id="set-ma_daily_period" min="1" max="500" /></label>
+            <label>周均天數 <input type="number" id="set-ma_weekly_period" min="1" max="500" /></label>
+            <label>月均天數 <input type="number" id="set-ma_monthly_period" min="1" max="500" /></label>
+            <label>季均天數 <input type="number" id="set-ma_quarterly_period" min="1" max="500" /></label>
+            <label>預設自訂均線天數 <input type="number" id="set-ma_custom_period" min="1" max="500" /></label>
+            <label>糾結均線組 (逗號分隔) <input type="text" id="set-ma_tangle_periods" placeholder="5,10,20" /></label>
+            <label>均線糾結乖離率上限 (%) <input type="number" id="set-ma_tangle_threshold_pct" step="0.1" min="0.1" max="50" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h4>② 布林通道參數</h4>
+          <div class="form-grid">
+            <label>通道天數 (MA) <input type="number" id="set-bb_period" min="2" max="200" /></label>
+            <label>標準差倍數 <input type="number" id="set-bb_std_mult" step="0.1" min="0.5" max="5" /></label>
+            <label>接觸上下緣容差 (%) <input type="number" id="set-bb_touch_pct" step="0.1" min="0.1" max="20" /></label>
+            <label>中線附近容差 (%) <input type="number" id="set-bb_mid_pct" step="0.1" min="0.1" max="20" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h4>③ RSI 參數</h4>
+          <div class="form-grid">
+            <label>RSI 天數 <input type="number" id="set-rsi_period" min="2" max="100" /></label>
+            <label>低檔門檻 (&lt;) <input type="number" id="set-rsi_low" step="1" min="1" max="99" /></label>
+            <label>高檔門檻 (&gt;) <input type="number" id="set-rsi_high" step="1" min="1" max="99" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h4>④ KD 參數</h4>
+          <div class="form-grid">
+            <label>RSV 天數 <input type="number" id="set-kd_rsv_period" min="2" max="60" /></label>
+            <label>K 平滑參數 <input type="number" id="set-kd_k_smooth" min="1" max="30" /></label>
+            <label>D 平滑參數 <input type="number" id="set-kd_d_smooth" min="1" max="30" /></label>
+            <label>K 高檔門檻 (&gt;) <input type="number" id="set-kd_high" step="1" min="1" max="99" /></label>
+            <label>K 低檔門檻 (&lt;) <input type="number" id="set-kd_low" step="1" min="1" max="99" /></label>
+            <label>高檔鈍化 K 值 (&gt;) <input type="number" id="set-kd_passivate_high" step="1" min="1" max="99" /></label>
+            <label>高檔鈍化連續天數 <input type="number" id="set-kd_passivate_high_days" min="1" max="30" /></label>
+            <label>低檔鈍化 K 值 (&lt;) <input type="number" id="set-kd_passivate_low" step="1" min="1" max="99" /></label>
+            <label>低檔鈍化連續天數 <input type="number" id="set-kd_passivate_low_days" min="1" max="30" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h4>⑤ 成交量參數</h4>
+          <div class="form-grid">
+            <label>均量天數 <input type="number" id="set-vol_ma_period" min="1" max="120" /></label>
+            <label>大於均量倍數 <input type="number" id="set-vol_ma_above_mult" step="0.1" min="0.1" max="20" /></label>
+            <label>小於均量倍數 <input type="number" id="set-vol_ma_below_mult" step="0.1" min="0.1" max="20" /></label>
+            <label>量增倍數 (≥ 前日倍數) <input type="number" id="set-vol_surge_mult" step="0.1" min="1.0" max="20" /></label>
+            <label>量縮倍數 (≤ 前日 1/倍數) <input type="number" id="set-vol_shrink_mult" step="0.1" min="1.0" max="20" /></label>
+            <label>變動範圍倍數 (±倍數內) <input type="number" id="set-vol_flat_mult" step="0.1" min="1.0" max="20" /></label>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h4>⑥ 漲跌幅參數</h4>
+          <div class="form-grid">
+            <label>漲幅大於門檻 (%) <input type="number" id="set-chg_above_pct" step="0.5" min="-20" max="50" /></label>
+            <label>漲跌幅小於門檻 (%) <input type="number" id="set-chg_below_pct" step="0.5" min="-20" max="50" /></label>
+            <label>跌幅門檻 (%) <input type="number" id="set-chg_drop_pct" step="0.5" min="-50" max="20" /></label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btn-reset-settings">恢復預設值</button>
+        <div class="footer-right">
+          <button class="btn btn-secondary" id="btn-cancel-settings">取消</button>
+          <button class="btn btn-primary" id="btn-save-settings">儲存並套用</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- K-Line Chart Modal -->
+  <div class="modal-backdrop hidden" id="chart-modal" role="dialog" aria-modal="true" aria-labelledby="chart-title">
+    <div class="modal-sheet modal-xl">
+      <div class="modal-header chart-modal-header">
+        <div class="chart-title-block">
+          <h3 id="chart-title">2330 台積電</h3>
+          <div class="chart-price-meta" id="chart-price-meta"></div>
+        </div>
+        <div class="chart-header-actions">
+          <button class="btn btn-secondary btn-sm" id="btn-chart-watchlist">☆ 加入觀察</button>
+          <button class="btn btn-icon" id="btn-close-chart" aria-label="關閉K線圖">✕</button>
+        </div>
+      </div>
+      <div class="chart-controls-bar">
+        <div class="range-pills">
+          <button class="range-pill" data-days="25">1月</button>
+          <button class="range-pill active" data-days="65">3月</button>
+          <button class="range-pill" data-days="130">6月</button>
+          <button class="range-pill" data-days="260">1年</button>
+        </div>
+        <div class="overlay-toggles">
+          <label><input type="checkbox" id="chk-show-ma" checked /> 均線</label>
+          <label><input type="checkbox" id="chk-show-bb" checked /> 布林</label>
+          <label><input type="checkbox" id="chk-show-rsi" checked /> RSI</label>
+          <label><input type="checkbox" id="chk-show-kd" checked /> KD</label>
+        </div>
+      </div>
+      <div class="chart-tooltip-bar" id="chart-tooltip-bar">移動滑鼠或手指滑動圖表查看當日開高低收與技術指標</div>
+      <div class="chart-canvas-wrap"><canvas id="kline-canvas"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Watchlist Note Edit Modal -->
+  <div class="modal-backdrop hidden" id="note-modal" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-header">
+        <h3 id="note-modal-title">記錄觀察股票</h3>
+        <button class="btn btn-icon" id="btn-close-note" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="note-symbol" />
+        <div class="form-stack">
+          <label>追蹤狀態標籤
+            <select id="note-tag">
+              <option value="觀察中">觀察中</option>
+              <option value="準備買進">準備買進</option>
+              <option value="已持有">已持有</option>
+              <option value="已停利停損">已停利停損</option>
+            </select>
+          </label>
+          <div class="form-row-2">
+            <label>目標價 <input type="number" id="note-target" step="0.01" placeholder="選填" /></label>
+            <label>停損價 <input type="number" id="note-stop" step="0.01" placeholder="選填" /></label>
+          </div>
+          <label>策略筆記 / 買賣理由
+            <textarea id="note-text" rows="5" placeholder="記錄進場條件、支撐壓力位、基本面或觀察重點..."></textarea>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-danger hidden" id="btn-delete-note">移出清單</button>
+        <div class="footer-right">
+          <button class="btn btn-secondary" id="btn-cancel-note">取消</button>
+          <button class="btn btn-primary" id="btn-save-note">儲存紀錄</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="./config.js"></script>
+  <script src="./js/chart.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
